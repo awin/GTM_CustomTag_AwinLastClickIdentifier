@@ -2,9 +2,11 @@ homepage: "https://www.awin.com"
 documentation: "https://help.awin.com/developers/docs/gtm-client-side#last-click-identifier"
 versions:
 # Latest version
+  - sha: 1ed44ffec026eb6d0f1ee638c9d4cf83c704ea72
+    changeNotes: Added support for consent signals.
+# Older versions
   - sha: be763240ba16a53b5fd344eade9af25b0b001639
     changeNotes: Fixed the source parameter preference bug.
-# Older versions
   - sha: 3dab4b15d3fa7359f66d092ac8eeb81767a88203
     changeNotes: Remove gclid and fbclid source params. Wrap plugin code in self-execution functions. Add other minor edits.
   - sha: 4e0afefcf23729bf0f200e870fa99875f97e15fd
