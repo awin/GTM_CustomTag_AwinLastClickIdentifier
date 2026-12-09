@@ -151,6 +151,13 @@ ___TEMPLATE_PARAMETERS___
         "type": "EQUALS"
       }
     ]
+  },
+  {
+    "type": "CHECKBOX",
+    "name": "isConsentEnabled",
+    "checkboxText": "Enable Consent Signals",
+    "simpleValueType": true,
+    "help": "If enabled, the tag will automatically read the consent state set by the Consent Signals tag (https://help.awin.com/developers/docs/gtm-consent).If Consent Signals is not implemented, this setting will not work correctly. An additional \"consent update\" trigger is required when this setting is enabled."
   }
 ]
 
@@ -158,217 +165,252 @@ ___TEMPLATE_PARAMETERS___
 ___SANDBOXED_JS_FOR_WEB_TEMPLATE___
 
 (function () {
-    //Permissions
-    const queryPermission = require('queryPermission');
-    const setCookie = require('setCookie');
-    const getCookie = require('getCookieValues');
-    const log = require('logToConsole');
-    const referrerURL = require('getReferrerUrl');
-    let queryParameters = require('getUrl');
-    const assertThat = require('assertThat');
+  //Permissions
+  const queryPermission = require('queryPermission');
+  const setCookie = require('setCookie');
+  const getCookie = require('getCookieValues');
+  const log = require('logToConsole');
+  const referrerURL = require('getReferrerUrl');
+  let queryParameters = require('getUrl');
+  const assertThat = require('assertThat');
+  const copyFromWindow = require('copyFromWindow');
 
-    //Variables from input fields
-    const cookiePeriod = data.cookiePeriod;
-    const cookieName = data.cookieName;
-    const sourceParameters = data.sourceParameters.split(",").map(function (p) { return p.trim(); });
-    const awinSource = data.awinSource.split(",").map(function (s) { return s.trim(); }); 
-    const parseUrl = require('parseUrl');
-    const organicFilter = data.organicFilter;
-    const overwriteCookieDomain = data.overwriteCookieDomain;
-    const awinChannelCookieDomain = data.awinChannelCookieDomain;
+  //Variables from input fields
+  const cookiePeriod = data.cookiePeriod;
+  const sourceParameters = data.sourceParameters.split(",").map(function (p) { return p.trim(); });
+  const awinSource = data.awinSource.split(",").map(function (s) { return s.trim(); });
+  const parseUrl = require('parseUrl');
+  const organicFilter = data.organicFilter;
+  const overwriteCookieDomain = data.overwriteCookieDomain;
+  const awinChannelCookieDomain = data.awinChannelCookieDomain;
+  const isConsentEnabled = data.isConsentEnabled;
+  var cookieName = data.cookieName;
 
-    //URL variables. 
-    let referrer = referrerURL(); // This will return the referrer URL for deduping agains organic.
-    let URL = queryParameters(); // This will return the current URL
-    let urlObject = parseUrl(URL); // This object contains the components of the URL, will be used to retrieve specific parts of it.
-    let origin = urlObject.origin; // Returns the origin
-    let cookieDomain = ""; // The domain for the AwinChannel cookie, will consider subdomains
-    let urlParts = urlObject.host.split("."); //Used to split the host, and get only the relevant data for the cookieDomain 
 
-    //Internal script variables
-    let sourceValue = "";
-    let awLastClick = "";
-    let matchedSourceParameter = "na";
-    let queryValues = "";
-    let containsAwaid;
-    let cookieLength;
-    let isOrganicJourney;
-    //let existingCookieValue = getCookie(cookieName);
-    queryParameters = queryParameters('query', false, null, 'query').split("&");
+  //URL variables. 
+  let referrer = referrerURL(); // This will return the referrer URL for deduping agains organic.
+  let URL = queryParameters(); // This will return the current URL
+  let urlObject = parseUrl(URL); // This object contains the components of the URL, will be used to retrieve specific parts of it.
+  let origin = urlObject.origin; // Returns the origin
+  let cookieDomain = ""; // The domain for the AwinChannel cookie, will consider subdomains
+  let urlParts = urlObject.host.split("."); //Used to split the host, and get only the relevant data for the cookieDomain 
 
-    //Contains function will take a string and a substring, and check if the substring is contained in the given string. This functionality is not offered by Sandboxed JavaScript by default.
-    const Contains = function (string, substring) {
-        let contains = false;
-        const stringCharacters = string.split("");
-        const substringCharacters = substring.split("");
-        let substringMatchedCharacters = substringCharacters.length;
-        let j = 0;
+  //Internal script variables
+  let sourceValue = "";
+  let awLastClick = "";
+  let matchedSourceParameter = "na";
+  let queryValues = "";
+  let containsAwaid;
+  let cookieLength;
+  let isOrganicJourney;
+  //let existingCookieValue = getCookie(cookieName);
+  queryParameters = queryParameters('query', false, null, 'query').split("&");
 
-        for (var i = 0; i < stringCharacters.length; i++) {
-            if (substringCharacters[j] == undefined) {
-                j = 0;
-            }
+  //HELPERS
+  //Contains function will take a string and a substring, and check if the substring is contained in the given string. This functionality is not offered by Sandboxed JavaScript by default.
+  const Contains = function (string, substring) {
+    let contains = false;
+    const stringCharacters = string.split("");
+    const substringCharacters = substring.split("");
+    let substringMatchedCharacters = substringCharacters.length;
+    let j = 0;
 
-            if (stringCharacters[i] == substringCharacters[j]) {
-                substringMatchedCharacters--;
-                j++;
-                if (substringMatchedCharacters == 0) {
-                    contains = true;
-                    break;
-                }
-            } else {
-                substringMatchedCharacters = substringCharacters.length;
-                j = 0;
-            }
+    for (var i = 0; i < stringCharacters.length; i++) {
+      if (substringCharacters[j] == undefined) {
+        j = 0;
+      }
 
+      if (stringCharacters[i] == substringCharacters[j]) {
+        substringMatchedCharacters--;
+        j++;
+        if (substringMatchedCharacters == 0) {
+          contains = true;
+          break;
+        }
+      } else {
+        substringMatchedCharacters = substringCharacters.length;
+        j = 0;
+      }
+
+    }
+
+    if (substringMatchedCharacters > 0) {
+      contains = false;
+    }
+
+    return contains;
+  };
+
+  function evaluateConsent(consent) {
+    if (typeof consent === 'string') {
+      if (consent.toLowerCase() === 'true' || consent === '1') {
+        return true;
+      } else if (consent.toLowerCase() === 'false' || consent === '0') {
+        return false;
+      }
+    } else if (consent == true || consent == false) {
+      return consent == true;
+    }
+    //if consent input is not valid, then return true
+    return true;
+  }
+
+  function SetChannelCookie() {
+    //Check if the cookise should be a session cookie, and if the user is out of an Awin session.
+    if (cookiePeriod == 0 && matchedSourceParameter == "na" && !isOrganicJourney && !getCookie(cookieName)[0]) {
+      awLastClick = "direct";
+      setCookie(cookieName, awLastClick, sessionOptions, false);
+      //return;
+      return;
+    } else if (cookiePeriod == 0) {
+      setCookie(cookieName, awLastClick, sessionOptions, false);
+      return;
+    }
+    setCookie(cookieName, awLastClick, defaultOptions, false);
+  }
+
+  //BUSINESS LOGIC
+  if (overwriteCookieDomain) {
+    cookieDomain = awinChannelCookieDomain;
+  } else {
+    for (var i = 0; i < urlParts.length; i++) {
+      if (urlParts[i] != "www") {
+        cookieDomain += "." + urlParts[i];
+      }
+    }
+  }
+
+  let websiteDomain = "";
+
+  if (cookieDomain.substring(0, 1) == ".") {
+    websiteDomain = cookieDomain.substring(1);
+  } else {
+    websiteDomain = cookieDomain;
+  }
+
+  cookieLength = 60 * 60 * 24 * cookiePeriod;
+
+  const sessionOptions = {
+    'domain': cookieDomain,
+    'path': '/',
+    'secure': false
+  };
+
+  const defaultOptions = {
+    'domain': cookieDomain,
+    'path': '/',
+    'max-age': cookieLength,
+    'secure': false
+  };
+
+  //Since the tag now uses an all pages trigger, it needs to know if the user is simply navigating through the website, or visiting it for the first time in his journey.
+  if (Contains(referrer, websiteDomain)) {
+    //Navigating through website, halt the progress of the tag.
+    return;
+  } else {
+    //First visit in the session, proceed with tag behaviour.
+    //Find and match the given source parameter.
+    var hasAwaid = false;
+    var hasOtherClick = false;
+    var isSnJourney = false;
+    var sourceParamValue = null;
+    var sourceIsConfigured = sourceParameters.indexOf("source") > -1;
+
+    for (var i = 0; i < queryParameters.length; i++) {
+
+      if (queryParameters[i] == "sn=1") {
+        isSnJourney = true;
+      }
+
+      queryValues = queryParameters[i].split("=");
+      var paramName = queryValues[0];
+      var paramValue = queryValues[1] || "";
+
+      if (sourceParameters.indexOf(paramName) > -1 && paramValue !== "") {
+        matchedSourceParameter = paramValue;
+      }
+
+      //only capture "source" if the advertiser configured it
+      if (sourceIsConfigured && paramName === "source" && paramValue !== "") {
+        sourceParamValue = paramValue;
+      }
+      if (paramName === "awaid") {
+        hasAwaid = true;
+      }
+      if (paramName === "fbclid" || paramName === "gclid") {
+        hasOtherClick = true;
+      }
+    }
+
+    //handle consent
+    if (isConsentEnabled && !isSnJourney) {
+      const AWIN = copyFromWindow('AWIN');
+      if (typeof AWIN !== 'undefined' && AWIN.Tracking && typeof AWIN.Tracking.AdvertiserConsent !== 'undefined') {
+        if (evaluateConsent(AWIN.Tracking.AdvertiserConsent) === false) {
+          return;
+        }
+      }
+    }
+
+    //if "source" is configured and present, prefer it over other source parameters
+    if (sourceParamValue !== null) {
+      matchedSourceParameter = sourceParamValue;
+    }
+
+    //handle parallel tracking
+    if (hasAwaid) {
+      awLastClick = "aw";
+      SetChannelCookie();
+      return;
+    }
+
+    //handle google/fb channels
+    if (hasOtherClick) {
+      awLastClick = "other";
+      SetChannelCookie();
+      return;
+    }
+
+    //Check if advertiser enabled the organic filter or not.
+    if (organicFilter == true) {
+      for (var i = 0; i < awinSource.length; i++) {
+        //Try to find the given Awin Source Values in the matched source parameter.
+        if (Contains(matchedSourceParameter.toLowerCase(), awinSource[i].toLowerCase())) {
+          awLastClick = "aw";
+          SetChannelCookie();
+          break;
+        } else if (Contains(referrer, "google") || Contains(referrer, "bing") || Contains(referrer, "yahoo") || Contains(referrer, "yandex") || Contains(referrer, "duckduckgo")) {
+          awLastClick = "organic";
+          isOrganicJourney = true;
+          SetChannelCookie();
+        } else if (matchedSourceParameter.toLowerCase() != "na" && matchedSourceParameter.toLowerCase() != awinSource[i].toLowerCase()) {
+          awLastClick = "other";
+          SetChannelCookie();
         }
 
-        if (substringMatchedCharacters > 0) {
-            contains = false;
-        }
-
-        return contains;
-    };
-
-    if (overwriteCookieDomain) {
-        cookieDomain = awinChannelCookieDomain;
+      }
     } else {
-        for (var i = 0; i < urlParts.length; i++) {
-            if (urlParts[i] != "www") {
-                cookieDomain += "." + urlParts[i];
-            }
+      //Advertiser did not enable the organic trigger, proceed with normal last paid click checks.
+      for (var i = 0; i < awinSource.length; i++) {
+        if (Contains(matchedSourceParameter.toLowerCase(), awinSource[i].toLowerCase())) {
+          awLastClick = "aw";
+          SetChannelCookie();
+          break;
+        } else if (matchedSourceParameter.toLowerCase() != "na" && matchedSourceParameter.toLowerCase() != awinSource[i].toLowerCase()) {
+          awLastClick = "other";
+          SetChannelCookie();
         }
+      }
     }
 
-    let websiteDomain = "";
-
-    if (cookieDomain.substring(0, 1) == ".") {
-        websiteDomain = cookieDomain.substring(1);
-    } else {
-        websiteDomain = cookieDomain;
+    //Check if no cookie was created, this means the user didn't interact with any medias, default cookie to "direct".
+    if (!getCookie(cookieName)[0]) {
+      awLastClick = "direct";
+      SetChannelCookie();
     }
 
-    cookieLength = 60 * 60 * 24 * cookiePeriod;
 
-    const sessionOptions = {
-        'domain': cookieDomain,
-        'path': '/',
-        'secure': false
-    };
-
-    const defaultOptions = {
-        'domain': cookieDomain,
-        'path': '/',
-        'max-age': cookieLength,
-        'secure': false
-    };
-
-    function SetChannelCookie() {
-        //Check if the cookise should be a session cookie, and if the user is out of an Awin session.
-        if (cookiePeriod == 0 && matchedSourceParameter == "na" && !isOrganicJourney && !getCookie(cookieName)[0]) {
-            awLastClick = "direct";
-            setCookie(cookieName, awLastClick, sessionOptions, false);
-            //return;
-            return;
-        } else if (cookiePeriod == 0) {
-            setCookie(cookieName, awLastClick, sessionOptions, false);
-            return;
-        }
-        setCookie(cookieName, awLastClick, defaultOptions, false);
-    }
-
-    //Since the tag now uses an all pages trigger, it needs to know if the user is simply navigating through the website, or visiting it for the first time in his journey.
-    if (Contains(referrer, websiteDomain)) {
-        //Navigating through website, halt the progress of the tag.
-        return;
-    } else {
-        //First visit in the session, proceed with tag behaviour.
-        //Find and match the given source parameter.
-        var hasAwaid = false;
-        var hasOtherClick = false;
-        var sourceParamValue = null;
-        var sourceIsConfigured = sourceParameters.indexOf("source") > -1;
-
-        for (var i = 0; i < queryParameters.length; i++) {
-            queryValues = queryParameters[i].split("=");
-            var paramName = queryValues[0];
-            var paramValue = queryValues[1] || "";
-
-            if (sourceParameters.indexOf(paramName) > -1 && paramValue !== "") {
-                matchedSourceParameter = paramValue;
-            }
-
-            //only capture "source" if the advertiser configured it
-            if (sourceIsConfigured && paramName === "source" && paramValue !== "") {
-                sourceParamValue = paramValue;
-            }
-            if (paramName === "awaid") {
-                hasAwaid = true;
-            }
-            if (paramName === "fbclid" || paramName === "gclid") {
-                hasOtherClick = true;
-            }
-        }
-
-        //if "source" is configured and present, prefer it over other source parameters
-        if (sourceParamValue !== null) {
-            matchedSourceParameter = sourceParamValue;
-        }
-
-        //handle parallel tracking
-        if (hasAwaid) {
-            awLastClick = "aw";
-            SetChannelCookie();
-            return;
-        }
-
-        //handle google/fb channels
-        if (hasOtherClick) {
-            awLastClick = "other";
-            SetChannelCookie();
-            return;
-        }
-
-        //Check if advertiser enabled the organic filter or not.
-        if (organicFilter == true) {
-            for (var i = 0; i < awinSource.length; i++) {
-                //Try to find the given Awin Source Values in the matched source parameter.
-                if (Contains(matchedSourceParameter.toLowerCase(), awinSource[i].toLowerCase())) {
-                    awLastClick = "aw";
-                    SetChannelCookie();
-                    break;
-                } else if (Contains(referrer, "google") || Contains(referrer, "bing") || Contains(referrer, "yahoo") || Contains(referrer, "yandex") || Contains(referrer, "duckduckgo")) {
-                    awLastClick = "organic";
-                    isOrganicJourney = true;
-                    SetChannelCookie();
-                } else if (matchedSourceParameter.toLowerCase() != "na" && matchedSourceParameter.toLowerCase() != awinSource[i].toLowerCase()) {
-                    awLastClick = "other";
-                    SetChannelCookie();
-                }
-
-            }
-        } else {
-            //Advertiser did not enable the organic trigger, proceed with normal last paid click checks.
-            for (var i = 0; i < awinSource.length; i++) {
-                if (Contains(matchedSourceParameter.toLowerCase(), awinSource[i].toLowerCase())) {
-                    awLastClick = "aw";
-                    SetChannelCookie();
-                    break;
-                } else if (matchedSourceParameter.toLowerCase() != "na" && matchedSourceParameter.toLowerCase() != awinSource[i].toLowerCase()) {
-                    awLastClick = "other";
-                    SetChannelCookie();
-                }
-            }
-        }
-
-        //Check if no cookie was created, this means the user didn't interact with any medias, default cookie to "direct".
-        if (!getCookie(cookieName)[0]) {
-            awLastClick = "direct";
-            SetChannelCookie();
-        }
-
-
-    }
+  }
 }());
 
 // Call data.gtmOnSuccess when the tag is finished.
@@ -536,6 +578,67 @@ ___WEB_PERMISSIONS___
           "value": {
             "type": 1,
             "string": "any"
+          }
+        }
+      ]
+    },
+    "clientAnnotations": {
+      "isEditedByUser": true
+    },
+    "isRequired": true
+  },
+  {
+    "instance": {
+      "key": {
+        "publicId": "access_globals",
+        "versionId": "1"
+      },
+      "param": [
+        {
+          "key": "keys",
+          "value": {
+            "type": 2,
+            "listItem": [
+              {
+                "type": 3,
+                "mapKey": [
+                  {
+                    "type": 1,
+                    "string": "key"
+                  },
+                  {
+                    "type": 1,
+                    "string": "read"
+                  },
+                  {
+                    "type": 1,
+                    "string": "write"
+                  },
+                  {
+                    "type": 1,
+                    "string": "execute"
+                  }
+                ],
+                "mapValue": [
+                  {
+                    "type": 1,
+                    "string": "AWIN"
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  }
+                ]
+              }
+            ]
           }
         }
       ]
